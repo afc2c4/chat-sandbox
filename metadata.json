@@ -1,0 +1,8 @@
+{
+  "name": "Chat Interativo de Programação com Ramificações de Histórico",
+  "description": "Sandbox de inteligência artificial com presets especializados para desenvolvedores, suporte para edição inline e ramificação incremental de versões de mensagens.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
