@@ -42,7 +42,7 @@ export const createDefaultConversation = (folderId?: string | null): Conversatio
     folderId: folderId || null,
     messages: createInitialWelcomeMessages(),
     systemInstruction: systemPresets[0].prompt,
-    activePresetId: "senior",
+    activePresetId: systemPresets[0].id,
     usedModel: "gemini-2.5-flash",
     editBehavior: 'preserve',
     createdAt: now,

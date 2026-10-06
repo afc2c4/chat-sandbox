@@ -13,6 +13,8 @@ import {
   Youtube,
   GraduationCap,
   Video,
+  Bot,
+  Sparkles,
   MessageSquare,
   Folder as FolderIcon,
   FolderPlus,
@@ -63,6 +65,13 @@ interface SidebarProps {
 }
 
 export const systemPresets: Preset[] = [
+  {
+    id: "default",
+    name: "Padrão (Sem Persona)",
+    description: "IA nativa e neutra. Respostas diretas sem persona ou diretrizes pré-moldadas.",
+    prompt: "",
+    iconName: "Bot"
+  },
   {
     id: "senior",
     name: "Dev Sênior",
@@ -215,6 +224,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const renderPresetIcon = (iconName: string) => {
     switch (iconName) {
+      case 'Bot':
+        return <Bot className="w-4 h-4 text-slate-300" />;
+      case 'Sparkles':
+        return <Sparkles className="w-4 h-4 text-indigo-400" />;
       case 'Code':
         return <Code className="w-4 h-4 text-indigo-400" />;
       case 'Bug':
@@ -757,7 +770,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="w-full h-28 bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500/55 focus:border-indigo-500/60 resize-none transition-all leading-relaxed font-sans"
                 value={systemInstruction}
                 onChange={(e) => onSystemInstructionChange(e.target.value)}
-                placeholder="Insira as diretrizes para guiar o comportamento base da IA..."
+                placeholder="Sem persona ativa (comportamento padrão e neutro). Ou digite aqui diretrizes customizadas para a IA..."
               />
             </div>
 

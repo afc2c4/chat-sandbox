@@ -273,7 +273,7 @@ async function startServer() {
               model: modelName,
               contents: formattedContents,
               config: {
-                systemInstruction: systemInstruction || "Você é um assistente técnico especialista de desenvolvimento.",
+                ...(systemInstruction?.trim() ? { systemInstruction: systemInstruction.trim() } : {}),
                 temperature: 0.7,
               }
             });
@@ -468,7 +468,7 @@ async function startServer() {
               model: modelName,
               contents: formattedContents,
               config: {
-                systemInstruction: systemInstruction || "Você é um assistente técnico especialista de desenvolvimento.",
+                ...(systemInstruction?.trim() ? { systemInstruction: systemInstruction.trim() } : {}),
                 temperature: 0.7,
               }
             });
@@ -574,6 +574,103 @@ async function startServer() {
       return res.status(500).json({
         error: {
           message: err?.message || "Ocorreu um erro interno ao processar a requisição no servidor."
+        }
+      });
+    }
+  });
+
+  // Endpoint de Geração de Sumário Executivo para Exportação em PDF
+  app.post("/api/chat/summarize", async (req, res) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY;
+      const { messages, style = 'formal', conversationTitle } = req.body;
+      recordApiRequest();
+
+      if (!messages || !Array.isArray(messages) || messages.length === 0) {
+        return res.status(400).json({
+          error: { message: "Parâmetro 'messages' é obrigatório e deve conter ao menos uma mensagem." }
+        });
+      }
+
+      // Constrói a transcrição legível das mensagens selecionadas
+      const formattedTranscript = messages.map((m: any, idx: number) => {
+        const author = m.role === 'user' ? 'Usuário' : 'Assistente IA';
+        let content = '';
+        if (typeof m.content === 'string') {
+          content = m.content;
+        } else if (Array.isArray(m.versions)) {
+          content = m.versions[m.activeVersionIndex || 0] || '';
+        }
+        return `[Bloco ${idx + 1} - ${author}]:\n${content}`;
+      }).join('\n\n');
+
+      // Se a chave não estiver configurada ou for placeholder, retorna fallback estruturado
+      if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+        const fallbackSummary = style === 'formal'
+          ? `### 1. Contexto & Escopo Geral\nO presente documento consolida **${messages.length} mensagens selecionadas** da sessão ${conversationTitle ? `*"${conversationTitle}"*` : 'técnica'}.\n\n### 2. Principais Deliberações & Conclusões\n- Análise das consultas formuladas pelo usuário.\n- Respostas fundamentadas com soluções e direcionamentos técnicos.\n\n### 3. Encaminhamentos & Próximos Passos\n- Validação das orientações fornecidas e continuidade das implementações propostas.`
+          : `### 🎯 Visão Geral da Sessão\nNesta discussão (${messages.length} mensagens selecionadas), exploramos conceitos centrais e aplicações práticas com auxílio do assistente de IA.\n\n### 📌 Conceitos-Chave Explicados\n- Estrutura passo a passo das dúvidas levantadas.\n- Resoluções detalhadas com foco no aprendizado contínuo.\n\n### 💡 Dicas de Estudo & Aplicação\n- Revise os exemplos de código e explicações presentes ao longo do documento para fixação.`;
+
+        return res.json({
+          summary: fallbackSummary,
+          style,
+          model: "extractive-fallback"
+        });
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey: apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+      });
+
+      const isFormal = style === 'formal';
+      const systemInstruction = isFormal
+        ? `Você é um consultor executivo sênior e redator de relatórios técnicos. Sua missão é criar um SUMÁRIO EXECUTIVO profissional, analítico e de alto valor que resuma com rigor e precisão a conversa fornecida.
+Estruture o sumário em seções claras em Markdown:
+### 1. Contexto & Escopo Geral
+(Apresente o objetivo central da interação em 1 ou 2 parágrafos formais).
+### 2. Principais Deliberações & Decisões Técnicas
+(Liste em bullet points as discussões centrais, decisões tomadas ou orientações detalhadas).
+### 3. Resultados Alcançados & Soluções Propostas
+(Sintetize as entregas e resoluções apresentadas nas respostas da IA).
+### 4. Encaminhamentos & Próximos Passos
+(Recomendações e ações futuras sugeridas).
+Mantenha tom formal, corporativo, refinado e objetivo em português do Brasil.`
+        : `Você é um educador e mentor especialista em pedagogia e didática. Sua missão é criar um RESUMO DIDÁTICO E GUIA DE APRENDIZADO empolgante, claro e bem estruturado a partir da conversa fornecida.
+Estruture o resumo em seções acolhedoras e didáticas em Markdown:
+### 🎯 Visão Geral do Conteúdo
+(Apresente o que foi aprendido e explorado nesta conversa de forma clara e motivadora).
+### 📌 Conceitos-Chave Explicados
+(Destaque em bullet points os conceitos, ferramentas e termos essenciais aprendidos).
+### 💡 Principais Destaques & Resoluções Práticas
+(Pontos altos das explicações e resoluções apresentadas).
+### 🚀 Dicas de Fixação & Aplicação no Mundo Real
+(Recomendações práticas para aplicar e exercitar o conhecimento).
+Mantenha tom didático, encorajador, estruturado e visualmente atraente em português do Brasil.`;
+
+      const userPrompt = `Abaixo está a transcrição da conversa${conversationTitle ? ` ("${conversationTitle}")` : ''} com ${messages.length} mensagens selecionadas para o documento em PDF:\n\n${formattedTranscript.slice(0, 35000)}\n\nGere o sumário ${isFormal ? 'executivo corporativo' : 'didático'} pronto para publicação.`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        config: {
+          systemInstruction,
+          temperature: 0.3,
+        }
+      });
+
+      const summaryText = response?.text?.trim() || "Sumário executivo gerado com sucesso.";
+
+      return res.json({
+        summary: summaryText,
+        style,
+        model: "gemini-2.5-flash"
+      });
+
+    } catch (err: any) {
+      console.error("[Summarize] Erro no endpoint /api/chat/summarize:", err);
+      return res.status(500).json({
+        error: {
+          message: err?.message || "Erro ao processar o sumário executivo com a IA."
         }
       });
     }

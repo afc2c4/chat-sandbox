@@ -33,6 +33,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { MessageItem } from './components/MessageItem';
 import { AttachmentPreview } from './components/AttachmentPreview';
 import { MoveToFolderModal } from './components/MoveToFolderModal';
+import { PdfExportModal } from './components/PdfExportModal';
 import { detectFileCategory, readFileAsBase64, uploadFileToGemini } from './utils/fileHelpers';
 import { 
   loadConversationsFromStorage, 
@@ -47,6 +48,7 @@ import {
 } from './utils/storageHelpers';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
+import { generateContinuousPdf, generatePrintableHtml } from './utils/pdfGenerator';
 
 export default function App() {
   // Estados de Histórico de Conversas e Pastas
@@ -83,13 +85,13 @@ export default function App() {
     const loaded = loadConversationsFromStorage();
     const storedId = loadActiveConversationIdFromStorage();
     const initialConv = (storedId && loaded.find(c => c.id === storedId)) || loaded[0];
-    return initialConv?.systemInstruction || systemPresets[0].prompt;
+    return initialConv?.systemInstruction !== undefined ? initialConv.systemInstruction : systemPresets[0].prompt;
   });
   const [activePresetId, setActivePresetId] = useState<string>(() => {
     const loaded = loadConversationsFromStorage();
     const storedId = loadActiveConversationIdFromStorage();
     const initialConv = (storedId && loaded.find(c => c.id === storedId)) || loaded[0];
-    return initialConv?.activePresetId || "senior";
+    return initialConv?.activePresetId || systemPresets[0].id;
   });
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -112,6 +114,7 @@ export default function App() {
   });
   const [typingSpeed, setTypingSpeed] = useState<number>(15);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
+  const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStatus, setExportStatus] = useState("");
 
@@ -912,194 +915,57 @@ export default function App() {
     setErrorMessage("");
 
     try {
-      const escapeHtml = (str: string) => {
-        return (str || "")
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;")
-          .replace(/'/g, "&#039;");
-      };
+      const printHtml = generatePrintableHtml({
+        messages,
+        title: activeConversation?.title || "Histórico de Conversa",
+        author: "Usuário",
+        layoutStyle: "formal",
+        includeCover: false,
+        includeSummary: false,
+        includeSystemInstruction: !!systemInstruction,
+        systemInstruction,
+        usedModel
+      });
 
-      const printHtml = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <title>Histórico de Chat - ${new Date().toLocaleDateString('pt-BR')}</title>
-  <style>
-    @page { margin: 15mm; size: A4; }
-    * { box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      color: #0f172a;
-      background: #ffffff;
-      line-height: 1.6;
-      margin: 0;
-      padding: 24px;
-    }
-    .header {
-      border-bottom: 2px solid #cbd5e1;
-      padding-bottom: 14px;
-      margin-bottom: 24px;
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-    }
-    .header h1 { margin: 0 0 4px 0; font-size: 22px; color: #1e293b; }
-    .header p { margin: 0; font-size: 12px; color: #64748b; }
-    .header .meta { font-size: 11px; color: #94a3b8; text-align: right; }
-    .system-box {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-left: 4px solid #6366f1;
-      padding: 12px 16px;
-      margin-bottom: 24px;
-      border-radius: 6px;
-      font-size: 13px;
-    }
-    .system-box strong { color: #4338ca; display: block; margin-bottom: 4px; }
-    .message-container { display: flex; flex-direction: column; gap: 16px; }
-    .message {
-      padding: 16px 20px;
-      border-radius: 8px;
-      page-break-inside: avoid;
-      break-inside: avoid;
-      border: 1px solid #e2e8f0;
-    }
-    .message-user {
-      background-color: #f8fafc;
-      border-left: 4px solid #4f46e5;
-    }
-    .message-model {
-      background-color: #ffffff;
-      border-left: 4px solid #0284c7;
-    }
-    .msg-header {
-      display: flex;
-      justify-content: space-between;
-      font-size: 12px;
-      font-weight: 600;
-      margin-bottom: 8px;
-      padding-bottom: 6px;
-      border-bottom: 1px solid #f1f5f9;
-    }
-    .msg-header .author { color: #334155; display: flex; align-items: center; gap: 6px; }
-    .msg-header .info { color: #94a3b8; font-weight: normal; font-size: 11px; }
-    .msg-body {
-      font-size: 14px;
-      white-space: pre-wrap;
-      word-break: break-word;
-      color: #1e293b;
-    }
-    pre, code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 12.5px;
-    }
-    code {
-      background: #f1f5f9;
-      padding: 2px 5px;
-      border-radius: 4px;
-    }
-    pre {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 6px;
-      padding: 12px;
-      overflow-x: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    @media print {
-      body { padding: 0; }
-    }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div>
-      <h1>Histórico de Conversa</h1>
-      <p>Gerado em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')} • Modelo: ${escapeHtml(usedModel)}</p>
-    </div>
-    <div class="meta">
-      ${messages.length} mensagens • ~${totalTokensEstimate.toLocaleString('pt-BR')} tokens
-    </div>
-  </div>
+      // Tenta abrir a visualização de impressão em nova janela
+      const printWin = window.open('', '_blank');
+      if (printWin) {
+        printWin.document.open();
+        printWin.document.write(printHtml);
+        printWin.document.close();
+      } else {
+        // Fallback usando iframe invisível
+        const printIframe = document.createElement('iframe');
+        printIframe.style.position = 'fixed';
+        printIframe.style.right = '0';
+        printIframe.style.bottom = '0';
+        printIframe.style.width = '0';
+        printIframe.style.height = '0';
+        printIframe.style.border = '0';
+        document.body.appendChild(printIframe);
 
-  ${systemInstruction ? `
-  <div class="system-box">
-    <strong>Instrução do Sistema</strong>
-    <div>${escapeHtml(systemInstruction)}</div>
-  </div>` : ''}
+        const iframeDoc = printIframe.contentWindow?.document;
+        if (iframeDoc) {
+          iframeDoc.open();
+          iframeDoc.write(printHtml);
+          iframeDoc.close();
 
-  <div class="message-container">
-    ${messages.map((msg, i) => `
-      <div class="message ${msg.role === 'user' ? 'message-user' : 'message-model'}">
-        <div class="msg-header">
-          <span class="author">${msg.role === 'user' ? '👤 Você' : '🤖 IA Gemini'}</span>
-          <span class="info">Bloco #${i + 1} ${msg.versions.length > 1 ? `(v${msg.activeVersionIndex + 1}/${msg.versions.length})` : ''}</span>
-        </div>
-        <div class="msg-body">${escapeHtml(msg.versions[msg.activeVersionIndex] || '')}</div>
-      </div>
-    `).join('')}
-  </div>
-
-  <script>
-    window.onload = function() {
-      setTimeout(function() {
-        window.focus();
-        window.print();
-      }, 100);
-    };
-  </script>
-</body>
-</html>`;
-
-      // 1. Tenta imprimir usando um iframe isolado
-      const printIframe = document.createElement('iframe');
-      printIframe.style.position = 'fixed';
-      printIframe.style.right = '0';
-      printIframe.style.bottom = '0';
-      printIframe.style.width = '0';
-      printIframe.style.height = '0';
-      printIframe.style.border = '0';
-      document.body.appendChild(printIframe);
-
-      const iframeDoc = printIframe.contentWindow?.document;
-      if (iframeDoc) {
-        iframeDoc.open();
-        iframeDoc.write(printHtml);
-        iframeDoc.close();
-
-        let printed = false;
-        try {
-          printIframe.contentWindow?.focus();
-          printIframe.contentWindow?.print();
-          printed = true;
-        } catch (iframeErr) {
-          console.warn("[Print] Impressão via iframe restrita pelo navegador:", iframeErr);
-        }
-
-        // Se o print do iframe foi bloqueado por restrição de sandbox/iframe:
-        if (!printed) {
-          const blob = new Blob([printHtml], { type: 'text/html;charset=utf-8' });
-          const url = URL.createObjectURL(blob);
-          const newWin = window.open(url, '_blank');
-          if (!newWin) {
-            // Se nova janela também for bloqueada, executa a exportação PDF garantida
-            console.log("[Print] Popup bloqueado, acionando gerador de PDF estilizado...");
+          try {
+            printIframe.contentWindow?.focus();
+            printIframe.contentWindow?.print();
+          } catch (iframeErr) {
+            console.warn("[Print] Impressão via iframe restrita, chamando exportação contínua:", iframeErr);
             handleExportPDF();
           }
-          setTimeout(() => URL.revokeObjectURL(url), 60000);
-        }
 
-        setTimeout(() => {
-          if (document.body.contains(printIframe)) {
-            document.body.removeChild(printIframe);
-          }
-        }, 15000);
-      } else {
-        // Fallback direto
-        window.print();
+          setTimeout(() => {
+            if (document.body.contains(printIframe)) {
+              document.body.removeChild(printIframe);
+            }
+          }, 15000);
+        } else {
+          handleExportPDF();
+        }
       }
     } catch (err) {
       console.error("[Print] Erro na rotina de impressão:", err);
@@ -1108,222 +974,38 @@ export default function App() {
   };
 
   const handleExportPDF = async () => {
-    console.log("[PDF Export] Iniciando processo handleExportPDF...");
-    const container = document.getElementById('chat-messages-container');
-    if (!container) {
-      console.error("[PDF Export] Erro: Elemento 'chat-messages-container' não foi encontrado.");
-      setErrorMessage("Não foi possível localizar o contêiner de mensagens do chat.");
-      return;
-    }
-
     if (messages.length === 0) {
-      console.warn("[PDF Export] Tentativa de exportar chat vazio. Abortando.");
-      setErrorMessage("O histórico de mensagens do chat está vazio.");
+      setErrorMessage("O histórico de mensagens do chat está vazio para exportar.");
       return;
     }
-
-    const originalGetComputedStyle = window.getComputedStyle;
-    let didOverrideStyle = false;
-    let restoreStylesheets: (() => void) | null = null;
 
     try {
       setIsExportingPDF(true);
       setErrorMessage("");
+      setExportProgress(10);
+      setExportStatus("Gerando documento PDF contínuo...");
 
-      // Sobrescrever getComputedStyle para lidar com cores oklch e oklab retornadas pelo navegador
-      try {
-        console.log("[PDF Export] Substituindo window.getComputedStyle por proxy de compatibilidade...");
-        (window as any).getComputedStyle = function (el: Element, pseudo?: string | null) {
-          const style = originalGetComputedStyle.call(window, el, pseudo);
-          return new Proxy(style, {
-            get(target, prop) {
-              const val = Reflect.get(target, prop);
-              if (typeof val === 'string' && hasUnsupportedColor(val)) {
-                return sanitizeColorsInString(val);
-              }
-              if (typeof val === 'function') {
-                if (prop === 'getPropertyValue') {
-                  return function(propertyName: string) {
-                    const originalVal = target.getPropertyValue(propertyName);
-                    if (typeof originalVal === 'string' && hasUnsupportedColor(originalVal)) {
-                      return sanitizeColorsInString(originalVal);
-                    }
-                    return originalVal;
-                  };
-                }
-                return val.bind(target);
-              }
-              return val;
-            }
-          }) as any;
-        };
-        didOverrideStyle = true;
-        console.log("[PDF Export] Proxy de window.getComputedStyle ativado com sucesso.");
-      } catch (errStyle) {
-        console.warn("[PDF Export] Não foi possível interceptar getComputedStyle:", errStyle);
-      }
-
-      // 1. Preparar e higienizar todas as folhas de estilo que utilizam 'oklch' ou 'oklab'
-      restoreStylesheets = await prepareStylesheetsForPDF();
-
-      // 2. Criar um clone temporário para calcular a altura total real sem restrições de scroll
-      console.log("[PDF Export] Criando clone temporário para renderização do PDF...");
-      const clone = container.cloneNode(true) as HTMLElement;
-      
-      // Sanitizar quaisquer estilos inline no clone contendo oklch ou oklab
-      sanitizeInlineStyles(clone);
-
-      // Estilizar o clone para que fique escondido (off-screen) mas preserve a largura visual e mostre toda a altura
-      clone.id = "chat-messages-container-clone";
-      clone.style.position = 'absolute';
-      clone.style.top = '-99999px';
-      clone.style.left = '0';
-      clone.style.width = `${container.clientWidth}px`;
-      clone.style.height = 'auto';
-      clone.style.maxHeight = 'none';
-      clone.style.overflow = 'visible';
-      clone.style.padding = '48px';
-      clone.style.backgroundColor = '#f8fafc'; // Fundo claro elegante
-      
-      // Regra de estilo específica para elementos 'pre' e 'code' no PDF
-      const codeElements = clone.querySelectorAll('pre, code');
-      codeElements.forEach(el => {
-        const htmlEl = el as HTMLElement;
-        htmlEl.style.wordBreak = 'break-word';
-        htmlEl.style.whiteSpace = 'pre-wrap';
-      });
-      
-      // Remover as classes CSS que restringem altura e ativam scroll interno
-      clone.classList.remove('flex-1', 'overflow-y-auto');
-      
-      document.body.appendChild(clone);
-      console.log("[PDF Export] Clone temporário inserido no DOM off-screen.");
-
-      // Aguarda o navegador calcular os estilos do clone
-      await new Promise(resolve => setTimeout(resolve, 350));
-
-      const pdfWidth = 210; // A4 width em mm
-      const pdfHeight = 297; // A4 height em mm
-      const marginX = 10;
-      const marginY = 15;
-      const usableWidth = pdfWidth - (2 * marginX);
-      const usableHeight = pdfHeight - (2 * marginY);
-      
-      const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
-      let currentYMm = marginY;
-      let pageCount = 1;
-      
-      const children = Array.from(clone.children) as HTMLElement[];
-      setExportStatus("Renderizando elementos...");
-      
-      for (let i = 0; i < children.length; i++) {
-        setExportProgress(10 + Math.round((i / children.length) * 80));
-        
-        const child = children[i];
-        if (child.offsetHeight === 0) continue;
-        
-        try {
-          const canvas = await html2canvas(child, {
-            scale: 1.5,
-            useCORS: true,
-            backgroundColor: '#f8fafc',
-            logging: false,
-            windowWidth: container.clientWidth
-          });
-
-          const imgData = canvas.toDataURL('image/jpeg', 0.85);
-          const imgHeightMm = (canvas.height * usableWidth) / canvas.width;
-
-          // Se a imagem for maior que a página inteira, precisamos dividir o bloco em partes
-          if (imgHeightMm > usableHeight) {
-            // If not at top, go to new page
-            if (currentYMm > marginY) {
-              pdf.addPage();
-              currentYMm = marginY;
-              pageCount++;
-            }
-            
-            let remainingHeightMm = imgHeightMm;
-            let sourceYMm = 0;
-            
-            while (remainingHeightMm > 0) {
-              if (sourceYMm > 0) {
-                  pdf.addPage();
-                  pageCount++;
-              }
-              let heightToDraw = Math.min(remainingHeightMm, usableHeight);
-              
-              pdf.addImage(imgData, 'JPEG', marginX, marginY - sourceYMm, usableWidth, imgHeightMm, undefined, 'FAST');
-              
-              // Mask top margin
-              pdf.setFillColor(255, 255, 255);
-              pdf.rect(0, 0, pdfWidth, marginY, 'F');
-              
-              // Mask bottom margin
-              pdf.rect(0, marginY + heightToDraw, pdfWidth, pdfHeight - (marginY + heightToDraw), 'F');
-              
-              remainingHeightMm -= heightToDraw;
-              sourceYMm += heightToDraw;
-            }
-            currentYMm = marginY; // Finish long block on new page
-          } else {
-            // Normal case: fits in a page
-            if (currentYMm + imgHeightMm > pdfHeight - marginY) {
-              pdf.addPage();
-              currentYMm = marginY;
-              pageCount++;
-            }
-            
-            pdf.addImage(imgData, 'JPEG', marginX, currentYMm, usableWidth, imgHeightMm, undefined, 'FAST');
-            currentYMm += imgHeightMm;
-          }
-        } catch (blockErr) {
-          console.error(`[PDF Export] Erro ao renderizar bloco/mensagem ${i}:`, blockErr);
-          // Ignora bloco com erro para não travar a exportação completa
+      await generateContinuousPdf({
+        messages,
+        title: activeConversation?.title || "Histórico de Conversa",
+        usedModel,
+        systemInstruction,
+        onProgress: (pct, status) => {
+          setExportProgress(pct);
+          setExportStatus(status);
         }
-      }
-
-      setExportStatus("Gerando arquivo PDF...");
-      setExportProgress(95);
-
-      // Remove o clone do DOM
-      document.body.removeChild(clone);
-      console.log(`[PDF Export] Clone temporário removido do DOM. Documento PDF gerado com ${pageCount} página(s).`);
-
-      const formattedDate = new Date().toISOString().slice(0, 10);
-      console.log(`[PDF Export] Salvando arquivo PDF com o nome: historico-chat-${formattedDate}.pdf`);
-      pdf.save(`historico-chat-${formattedDate}.pdf`);
+      });
 
       setExportProgress(100);
-      setExportStatus("Concluído!");
-      console.log("[PDF Export] Salvamento do arquivo acionado com sucesso!");
+      setExportStatus("Download do PDF concluído!");
     } catch (err: any) {
-      console.error("[PDF Export] Erro crítico no fluxo de geração do PDF:", err);
-      setErrorMessage("Erro técnico ao exportar para PDF. Tente salvar em JSON.");
+      console.error("[PDF Export] Erro ao exportar PDF:", err);
+      setErrorMessage("Erro técnico ao exportar para PDF. Tente salvar em JSON ou Markdown.");
     } finally {
-      console.log("[PDF Export] Restaurando manipuladores e estilos globais...");
-      if (didOverrideStyle) {
-        try {
-          (window as any).getComputedStyle = originalGetComputedStyle;
-          console.log("[PDF Export] Original window.getComputedStyle restaurado.");
-        } catch (restoreErr) {
-          console.error("[PDF Export] Erro ao restaurar getComputedStyle original:", restoreErr);
-        }
-      }
-      if (restoreStylesheets) {
-        try {
-          restoreStylesheets();
-          console.log("[PDF Export] Versão temporária de folhas de estilo removida e originais restauradas.");
-        } catch (restoreErr) {
-          console.error("[PDF Export] Erro ao restaurar folhas de estilo originais:", restoreErr);
-        }
-      }
-      console.log("[PDF Export] Fluxo de exportação finalizado.");
-      
       setTimeout(() => {
         setIsExportingPDF(false);
         setExportProgress(0);
-      }, 1000);
+      }, 800);
     }
   };
 
@@ -1758,8 +1440,8 @@ export default function App() {
     saveActiveConversationIdToStorage(id);
 
     setMessages(targetConv.messages || createDefaultConversation().messages);
-    setSystemInstruction(targetConv.systemInstruction || systemPresets[0].prompt);
-    setActivePresetId(targetConv.activePresetId || "senior");
+    setSystemInstruction(targetConv.systemInstruction !== undefined ? targetConv.systemInstruction : systemPresets[0].prompt);
+    setActivePresetId(targetConv.activePresetId || systemPresets[0].id);
     setUsedModel(targetConv.usedModel || "gemini-2.5-flash");
     setEditBehavior(targetConv.editBehavior || "preserve");
     setInput("");
@@ -1785,8 +1467,8 @@ export default function App() {
     saveActiveConversationIdToStorage(newConv.id);
 
     setMessages(newConv.messages);
-    setSystemInstruction(newConv.systemInstruction || systemPresets[0].prompt);
-    setActivePresetId(newConv.activePresetId || "senior");
+    setSystemInstruction(newConv.systemInstruction !== undefined ? newConv.systemInstruction : systemPresets[0].prompt);
+    setActivePresetId(newConv.activePresetId || systemPresets[0].id);
     setUsedModel(newConv.usedModel || "gemini-2.5-flash");
     setEditBehavior(newConv.editBehavior || "preserve");
     setInput("");
@@ -1812,8 +1494,8 @@ export default function App() {
       setActiveConversationId(freshConv.id);
       saveActiveConversationIdToStorage(freshConv.id);
       setMessages(freshConv.messages);
-      setSystemInstruction(freshConv.systemInstruction || systemPresets[0].prompt);
-      setActivePresetId(freshConv.activePresetId || "senior");
+      setSystemInstruction(freshConv.systemInstruction !== undefined ? freshConv.systemInstruction : systemPresets[0].prompt);
+      setActivePresetId(freshConv.activePresetId || systemPresets[0].id);
       setUsedModel(freshConv.usedModel || "gemini-2.5-flash");
       setEditBehavior(freshConv.editBehavior || "preserve");
     } else {
@@ -1825,8 +1507,8 @@ export default function App() {
         setActiveConversationId(nextActive.id);
         saveActiveConversationIdToStorage(nextActive.id);
         setMessages(nextActive.messages);
-        setSystemInstruction(nextActive.systemInstruction || systemPresets[0].prompt);
-        setActivePresetId(nextActive.activePresetId || "senior");
+        setSystemInstruction(nextActive.systemInstruction !== undefined ? nextActive.systemInstruction : systemPresets[0].prompt);
+        setActivePresetId(nextActive.activePresetId || systemPresets[0].id);
         setUsedModel(nextActive.usedModel || "gemini-2.5-flash");
         setEditBehavior(nextActive.editBehavior || "preserve");
       }
@@ -1865,8 +1547,8 @@ export default function App() {
     saveActiveConversationIdToStorage(copy.id);
 
     setMessages(copy.messages);
-    setSystemInstruction(copy.systemInstruction || systemPresets[0].prompt);
-    setActivePresetId(copy.activePresetId || "senior");
+    setSystemInstruction(copy.systemInstruction !== undefined ? copy.systemInstruction : systemPresets[0].prompt);
+    setActivePresetId(copy.activePresetId || systemPresets[0].id);
     setUsedModel(copy.usedModel || "gemini-2.5-flash");
     setEditBehavior(copy.editBehavior || "preserve");
   };
@@ -2172,14 +1854,20 @@ export default function App() {
 
             {/* Botão de Salvar PDF */}
             <button
-              onClick={handleExportPDF}
+              onClick={() => {
+                if (messages.length === 0) {
+                  setErrorMessage("O histórico de mensagens do chat está vazio para exportar.");
+                  return;
+                }
+                setIsPdfModalOpen(true);
+              }}
               disabled={isExportingPDF}
               className={`px-2.5 py-1.5 font-bold rounded-lg text-xs flex items-center gap-1.5 transition-all shadow-sm active:scale-95 ${
                 isExportingPDF 
                   ? 'bg-amber-100 text-amber-800 border border-amber-200 cursor-not-allowed select-none' 
                   : 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer shadow-indigo-600/10'
               }`}
-              title={isExportingPDF ? "Exportando PDF..." : "Salvar chat estilizado em PDF (Geração de Alta Fidelidade)"}
+              title="Exportar chat em PDF (Capa, Sumário IA, Seleção de Mensagens e Layouts)"
             >
               {isExportingPDF ? (
                 <>
@@ -2732,6 +2420,17 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Modal de Exportação Avançada para PDF (Novo: Seleção de Mensagens, Sumário IA e Layouts) */}
+      <PdfExportModal
+        isOpen={isPdfModalOpen}
+        onClose={() => setIsPdfModalOpen(false)}
+        messages={messages}
+        conversationTitle={activeConversation?.title || "Conversa"}
+        usedModel={usedModel}
+        systemInstruction={systemInstruction}
+        onExportLegacyContinuous={handleExportPDF}
+      />
 
       {/* Progress Bar para Exportação de PDF */}
       {isExportingPDF && (
