@@ -7,6 +7,7 @@ interface ConfirmModalProps {
   onConfirm: () => void;
   title: string;
   message: string;
+  confirmText?: string;
 }
 
 export const ConfirmModal: React.FC<ConfirmModalProps> = ({
@@ -15,6 +16,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onConfirm,
   title,
   message,
+  confirmText = "Confirmar e Limpar",
 }) => {
   if (!isOpen) return null;
 
@@ -54,7 +56,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             onClick={onConfirm}
             className="px-4 py-2 bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-600 hover:to-red-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-rose-500/20 transition-all"
           >
-            Confirmar e Limpar
+            {confirmText}
           </button>
         </div>
       </div>

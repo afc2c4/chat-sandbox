@@ -1,82 +1,67 @@
+import hljs from 'highlight.js';
+
 /**
- * Função de realce de sintaxe leve para simular um editor profissional (VS Code Style)
+ * Função de realce de sintaxe automática utilizando highlight.js
+ * Suporta detecção automática e realce em dezenas de linguagens (JS/TS, Python, HTML/CSS, Rust, Go, SQL, JSON, etc.)
  */
-export function highlightCode(code: string, language: string): string {
-  if (!code) return '';
-  const lang = (language || 'javascript').toLowerCase();
+export function highlightCode(code: string, language?: string): { highlightedHtml: string; detectedLanguage: string } {
+  if (!code) {
+    return { highlightedHtml: '', detectedLanguage: 'plaintext' };
+  }
 
-  // Escapa caracteres HTML básicos para evitar quebras no renderizador e vulnerabilidades de injeção
-  let escaped = code
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  const cleanLang = (language || '').trim().toLowerCase();
 
-  // Expressões regulares para colorização de sintaxe
-  const tokens = {
-    comment: /(\/\/.*|\/\*[\s\S]*?\*\/|#.*)/g,
-    string: /(["'`])(\\?.)*?\1/g,
-    number: /\b\d+(\.\d+)?\b/g,
-    keyword: /\b(const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|import|export|from|default|class|extends|new|this|typeof|instanceof|try|catch|finally|throw|async|await|yield|def|import|as|from|print|with|lambda|True|False|None)\b/g,
-    builtin: /\b(console|log|window|document|process|require|Array|Object|String|Number|Boolean|Function|Promise|Map|Set|dict|list|set|tuple|len|range|str|int|float|print)\b/g,
-    tag: /(&lt;\/?[a-zA-Z0-9:-]+(\s+[a-zA-Z0-9:-]+(=(?:"[^"]*"|'[^']*'|[^>\s]+))?)*\s*\/?[&gt;])/g
+  // Mapeamento e normalização de nomes de linguagens comuns
+  const languageAliases: Record<string, string> = {
+    js: 'javascript',
+    jsx: 'javascript',
+    ts: 'typescript',
+    tsx: 'typescript',
+    py: 'python',
+    rb: 'ruby',
+    sh: 'bash',
+    shell: 'bash',
+    zsh: 'bash',
+    yml: 'yaml',
+    md: 'markdown',
+    golang: 'go',
+    cs: 'csharp',
+    'c++': 'cpp',
+    docker: 'dockerfile',
+    htm: 'html',
   };
 
-  let highlighted = escaped;
-  interface Placeholder {
-    id: string;
-    html: string;
+  const targetLang = languageAliases[cleanLang] || cleanLang;
+
+  try {
+    // Se a linguagem foi especificada e está registrada no highlight.js
+    if (targetLang && hljs.getLanguage(targetLang)) {
+      const result = hljs.highlight(code, {
+        language: targetLang,
+        ignoreIllegals: true,
+      });
+      return {
+        highlightedHtml: result.value,
+        detectedLanguage: targetLang,
+      };
+    }
+
+    // Se nenhuma linguagem foi passada ou não foi encontrada, usa detecção automática inteligente
+    const autoResult = hljs.highlightAuto(code);
+    return {
+      highlightedHtml: autoResult.value,
+      detectedLanguage: autoResult.language || (targetLang || 'plaintext'),
+    };
+  } catch (err) {
+    console.warn('[highlightCode] Erro ao realçar código:', err);
+    // Fallback seguro com escape de HTML
+    const escaped = code
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    return {
+      highlightedHtml: escaped,
+      detectedLanguage: targetLang || 'plaintext',
+    };
   }
-  const placeholders: Placeholder[] = [];
-  
-  // 1. Strings
-  highlighted = highlighted.replace(tokens.string, (match) => {
-    const id = `___STR_${placeholders.length}___`;
-    placeholders.push({ id, html: `<span class="text-amber-300 font-medium">${match}</span>` });
-    return id;
-  });
-
-  // 2. Comentários
-  highlighted = highlighted.replace(tokens.comment, (match) => {
-    const id = `___COM_${placeholders.length}___`;
-    placeholders.push({ id, html: `<span class="text-slate-500 italic">${match}</span>` });
-    return id;
-  });
-
-  // 3. Tags HTML/JSX (se for html ou jsx/tsx)
-  if (lang === 'html' || lang === 'xml' || lang === 'jsx' || lang === 'tsx') {
-    highlighted = highlighted.replace(tokens.tag, (match) => {
-      const id = `___TAG_${placeholders.length}___`;
-      placeholders.push({ id, html: `<span class="text-rose-400 font-semibold">${match}</span>` });
-      return id;
-    });
-  }
-
-  // 4. Palavras-chave
-  highlighted = highlighted.replace(tokens.keyword, (match) => {
-    const id = `___KW_${placeholders.length}___`;
-    placeholders.push({ id, html: `<span class="text-fuchsia-400 font-bold">${match}</span>` });
-    return id;
-  });
-
-  // 5. Funções embutidas
-  highlighted = highlighted.replace(tokens.builtin, (match) => {
-    const id = `___BI_${placeholders.length}___`;
-    placeholders.push({ id, html: `<span class="text-cyan-400 font-semibold">${match}</span>` });
-    return id;
-  });
-
-  // 6. Números
-  highlighted = highlighted.replace(tokens.number, (match) => {
-    const id = `___NUM_${placeholders.length}___`;
-    placeholders.push({ id, html: `<span class="text-emerald-300">${match}</span>` });
-    return id;
-  });
-
-  // Restaura tudo na ordem reversa, caso um placeholder tenha entrado dentro de outro?
-  // Não, não haverá sobreposição por causa das regex, mas para restaurar com segurança
-  placeholders.forEach(({ id, html }) => {
-    highlighted = highlighted.replace(id, () => html);
-  });
-
-  return highlighted;
 }

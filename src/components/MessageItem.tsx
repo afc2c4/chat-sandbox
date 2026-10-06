@@ -6,6 +6,7 @@ import {
   Edit2, 
   X, 
   Info, 
+  AlertCircle,
   ChevronLeft, 
   ChevronRight,
   Check
@@ -17,6 +18,8 @@ import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { Message, EditBehavior } from '../types';
 import { CodeBlock } from './CodeBlock';
+import { AttachmentPreview } from './AttachmentPreview';
+import { ImageModal } from './ImageModal';
 
 interface MessageItemProps {
   message: Message;
@@ -41,23 +44,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [previewImageModal, setPreviewImageModal] = useState<{ url: string; name?: string } | null>(null);
 
   const activeText = message.versions[message.activeVersionIndex] || '';
   const isUser = message.role === 'user';
   const hasMultipleVersions = message.versions.length > 1;
 
-  const isLongMessage = activeText.length > 200;
+  // Removido o limite de 200 caracteres para evitar que a mensagem fique cortada no PDF
+  const isLongMessage = false;
   let displayText = activeText;
-
-  if (isLongMessage && !isExpanded) {
-    let truncated = activeText.slice(0, 200);
-    // Remove trailing incomplete markdown sequences if possible, or just close code blocks
-    const codeBlockCount = (truncated.match(/```/g) || []).length;
-    if (codeBlockCount % 2 !== 0) {
-      truncated += '\n```';
-    }
-    displayText = truncated + (codeBlockCount % 2 !== 0 ? '' : '...');
-  }
 
   const handleCopyText = () => {
     navigator.clipboard.writeText(activeText);
@@ -66,18 +61,54 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   };
 
   const renderFormattedContent = (text: string) => {
-    if (!text) return null;
+    if (!text && !message.isStreaming) {
+      return (
+        <div className="py-2.5 text-xs text-rose-700 flex items-start gap-2.5 bg-rose-50/90 border border-rose-200/80 rounded-xl p-3.5 select-none">
+          <AlertCircle className="w-4 h-4 shrink-0 text-rose-500 mt-0.5" />
+          <div className="space-y-1 flex-1">
+            <span className="font-semibold text-rose-800">Resposta não concluída</span>
+            <p className="text-rose-600 leading-relaxed text-[11px]">
+              Ocorreu uma instabilidade na conexão ou nos servidores no momento da geração. Use o botão <strong>Editar</strong> ou reenvie sua dúvida para gerar novamente.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    if (!text && message.isStreaming) {
+      return (
+        <div className="flex flex-col gap-2 py-2">
+          <div className="flex items-center gap-2 text-indigo-600 text-sm font-medium">
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-indigo-600 animate-bounce [animation-delay:-0.3s]"></span>
+              <span className="w-2 h-2 rounded-full bg-indigo-600 animate-bounce [animation-delay:-0.15s]"></span>
+              <span className="w-2 h-2 rounded-full bg-indigo-600 animate-bounce"></span>
+            </span>
+            <span className="text-xs text-slate-600 font-sans ml-1 font-semibold">
+              {message.streamingStatus || "Conectando ao modelo de IA e processando resposta..."}
+            </span>
+          </div>
+          {message.streamingStatus && (
+            <div className="flex items-center gap-1.5 text-[11px] text-amber-700 bg-amber-50/90 border border-amber-200/80 px-2.5 py-1 rounded-md w-fit animate-fade-in">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping"></span>
+              <span>Buscando a rota mais rápida com tolerância a falhas...</span>
+            </div>
+          )}
+        </div>
+      );
+    }
 
     return (
-      <ReactMarkdown 
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
-        components={{
+      <>
+        <ReactMarkdown 
+          remarkPlugins={[remarkGfm, remarkMath]}
+          rehypePlugins={[rehypeKatex]}
+          components={{
           code({node, className, children, ...props}: React.PropsWithChildren<any>) {
             // Check if it's inline or block
-            const match = /language-(\w+)/.exec(className || '')
-            const isBlock = match || String(children).includes('\n');
-            const language = match ? match[1] : 'javascript';
+            const match = /language-([\w-]+)/.exec(className || '')
+            const isBlock = Boolean(match || String(children).includes('\n'));
+            const language = match ? match[1] : undefined;
             if (isBlock) {
               return (
                 <CodeBlock code={String(children).replace(/\n$/, '')} language={language} />
@@ -145,56 +176,79 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           },
           td({children}) {
              return <td className="px-4 py-2 border-r last:border-0 border-opacity-20 border-slate-300">{children}</td>
+          },
+          img({src, alt}) {
+             return (
+               <span className="block my-3">
+                 <img
+                   src={src}
+                   alt={alt || "Imagem"}
+                   className="max-h-80 max-w-full rounded-xl border border-slate-200 shadow-sm cursor-zoom-in hover:opacity-95 transition-opacity"
+                   onClick={() => {
+                     if (src) setPreviewImageModal({ url: src, name: alt });
+                   }}
+                   referrerPolicy="no-referrer"
+                 />
+               </span>
+             );
           }
         }}
       >
         {text}
       </ReactMarkdown>
+      {message.isStreaming && text && (
+        <span 
+          data-html2canvas-ignore="true"
+          className="inline-block w-2 h-4 ml-1 align-baseline bg-indigo-600 animate-pulse rounded-sm shadow-sm"
+          title="Digitando..."
+        />
+      )}
+    </>
     );
   };
 
   return (
-    <div className={`flex gap-3 md:gap-4 group transition-all animate-fade-in ${
+    <div className={`flex gap-3 md:gap-4 group transition-all animate-fade-in print-message-item ${
       isUser ? 'justify-end' : 'justify-start'
     }`}>
       
       {/* Avatar do Gemini */}
       {!isUser && (
-        <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0 shadow-sm select-none">
+        <div data-html2canvas-ignore="true" className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0 shadow-sm select-none print:hidden">
           <Cpu className="w-5 h-5 text-indigo-600" />
         </div>
       )}
 
       {/* Caixa do Balão */}
-      <div className={`w-full max-w-[85%] rounded-2xl p-4 md:p-5 transition-all ${
+      <div className={`w-full max-w-[85%] rounded-2xl p-4 md:p-5 transition-all message-card print-message-card ${
         isUser 
-          ? 'bg-indigo-600 border border-indigo-700 text-white shadow-md' 
-          : 'bg-white border border-slate-200 text-slate-800 shadow-sm'
+          ? 'bg-indigo-600 border border-indigo-700 text-white shadow-md print-message-user' 
+          : 'bg-white border border-slate-200 text-slate-800 shadow-sm print-message-model'
       } ${message.isEditing ? 'ring-2 ring-indigo-500/50 bg-slate-50' : ''}`}>
         
         {/* Barra superior de informações e ações de flutuação */}
         <div className="flex items-center justify-between mb-3 text-xs gap-4 select-none">
           <div className="flex items-center gap-2">
             {isUser ? (
-              <span className="font-semibold text-indigo-100 flex items-center gap-1">
-                Você <User className="w-3 h-3 text-indigo-200" />
+              <span className="font-semibold text-indigo-100 print:text-slate-900 flex items-center gap-1">
+                Você <User className="w-3 h-3 text-indigo-200 print:text-slate-600" />
               </span>
             ) : (
-              <span className="font-semibold text-indigo-600 flex items-center gap-1 font-sans">
-                IA Gemini <Cpu className="w-3 h-3 text-indigo-600 animate-pulse" />
+              <span className="font-semibold text-indigo-600 print:text-sky-800 flex items-center gap-1 font-sans">
+                IA Gemini <Cpu className="w-3 h-3 text-indigo-600 print:text-sky-800 animate-pulse print:animate-none" />
               </span>
             )}
             <span>•</span>
-            <span className={`text-[10px] font-medium ${isUser ? 'text-indigo-200/85' : 'text-slate-400'}`}>Bloco #{idx + 1}</span>
+            <span className={`text-[10px] font-medium ${isUser ? 'text-indigo-200/85 print:text-slate-500' : 'text-slate-400 print:text-slate-500'}`}>Bloco #{idx + 1}</span>
             {hasMultipleVersions && (
-              <span className={`px-1.5 py-0.5 rounded-full font-bold uppercase shrink-0 text-[9px] ${isUser ? 'bg-indigo-700 border border-indigo-500 text-indigo-200' : 'bg-indigo-50 border border-indigo-100 text-indigo-600'}`}>
+              <span className={`px-1.5 py-0.5 rounded-full font-bold uppercase shrink-0 text-[9px] ${isUser ? 'bg-indigo-700 border border-indigo-500 text-indigo-200 print:bg-slate-200 print:text-slate-700 print:border-slate-300' : 'bg-indigo-50 border border-indigo-100 text-indigo-600 print:bg-slate-200 print:text-slate-700 print:border-slate-300'}`}>
                 v{message.versions.length}
               </span>
             )}
           </div>
 
           {/* Botões de Ação Dinâmicos ao Hover */}
-          <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+          <div data-html2canvas-ignore="true" className="flex items-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
             <button
               type="button"
               onClick={handleCopyText}
@@ -224,6 +278,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
         {/* Renderiza o conteúdo da mensagem sempre (a edição agora é modal livre) */}
         <div>
+          {/* Anexos (Imagens, PDFs, Planilhas, Códigos) */}
+          {message.attachments && message.attachments.length > 0 && (
+            <div className="mb-3">
+              <AttachmentPreview attachments={message.attachments} readOnly={true} />
+            </div>
+          )}
+
           <div className={`prose prose-invert max-w-none break-words ${isLongMessage && !isExpanded ? 'relative' : ''}`}>
             {renderFormattedContent(displayText)}
             
@@ -236,6 +297,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           <div className="pt-2 flex flex-wrap items-center gap-3">
             {isLongMessage && (
               <button
+                data-html2canvas-ignore="true"
                 type="button"
                 onClick={() => setIsExpanded(!isExpanded)}
                 className={`text-xs font-bold px-3 py-1.5 mt-1 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer select-none ${isUser ? 'bg-indigo-700 hover:bg-indigo-800 text-indigo-100' : 'bg-slate-50 hover:bg-slate-100 text-indigo-600 border border-slate-200'}`}
@@ -246,6 +308,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             )}
             
             <div 
+              data-html2canvas-ignore="true"
               className={`text-[10px] md:text-[11px] font-medium px-2 py-1 mt-1 rounded-md border select-none transition-colors ${
                 isUser 
                   ? 'bg-indigo-700/50 border-indigo-500/40 text-indigo-100' 
@@ -259,7 +322,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
           {/* Paginação / Bifurcação das Versões */}
           {hasMultipleVersions && (
-            <div className={`mt-4 pt-3.5 border-t flex flex-wrap items-center justify-between gap-3 ${isUser ? 'border-indigo-500/40' : 'border-slate-100'}`}>
+            <div data-html2canvas-ignore="true" className={`mt-4 pt-3.5 border-t flex flex-wrap items-center justify-between gap-3 ${isUser ? 'border-indigo-500/40' : 'border-slate-100'}`}>
               <div className={`flex items-center gap-1 rounded-lg px-2 py-0.5 border select-none ${isUser ? 'bg-indigo-700 border-indigo-500' : 'bg-slate-50 border-slate-200'}`}>
                 <button
                   type="button"
@@ -296,7 +359,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
       {/* Avatar do Usuário */}
       {isUser && (
-        <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-150 flex items-center justify-center shrink-0 shadow-sm select-none">
+        <div data-html2canvas-ignore="true" className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-150 flex items-center justify-center shrink-0 shadow-sm select-none print:hidden">
           <User className="w-5 h-5 text-indigo-600" />
         </div>
       )}
@@ -382,6 +445,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal para Imagens em Mensagens Markdown */}
+      <ImageModal
+        isOpen={Boolean(previewImageModal)}
+        onClose={() => setPreviewImageModal(null)}
+        imageUrl={previewImageModal?.url}
+        imageName={previewImageModal?.name}
+      />
 
     </div>
   );
